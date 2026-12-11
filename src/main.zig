@@ -46,6 +46,8 @@ pub fn main(init: std.process.Init) !void {
     try metadata.get(allocator, io, args.data_file);
     defer metadata.destroy(allocator);
     metadata.print();
+    const star_catalog = std.mem.eql(u8, metadata.field orelse "", "star-bvh-v1");
+    if (star_catalog != (args.mode == .stars360)) return error.IncompatibleParticleMode;
 
     var svo: SVO.SVO = undefined;
     try svo.create(&ctx, allocator, metadata.num_nodes);
@@ -93,6 +95,8 @@ pub fn main(init: std.process.Init) !void {
     var push_constants = PushConstants.PushConstant{
         // Camera info
         .camera_pos = undefined,
+        .volume_opacity = args.volume_opacity,
+        .volume_smoothing = if (args.volume_smoothing) 1 else 0,
         .camera_dir = undefined,
         .camera_right = undefined,
         .camera_up = undefined,

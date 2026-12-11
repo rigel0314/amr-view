@@ -4,9 +4,9 @@ const Math = @import("./math.zig");
 
 pub const PushConstant = extern struct {
     camera_pos: [3]f32,
-    pad_1: u8 = undefined,
+    volume_opacity: f32,
     camera_dir: [3]f32,
-    pad_2: u8 = undefined,
+    volume_smoothing: f32,
     camera_right: [3]f32,
     pad_3: u8 = undefined,
     camera_up: [3]f32,

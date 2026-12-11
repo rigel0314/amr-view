@@ -1,4 +1,5 @@
 #version 460
+#extension GL_GOOGLE_include_directive : require
 #include "./common.glsl"
 
 void main() {
@@ -15,8 +16,8 @@ void main() {
   vec3 ray_dir = get_ray_dir_vr180(pixel_coords, img_size);
 
   // 3. Main step: traverse the SVO
-  vec2 accum = traverse_SVO(ray_dir);
+  vec3 yuv = traverse_SVO(ray_dir);
 
   // 4. Color Mapping & Image Writing
-  write_pixel(pixel_coords, accum);
+  write_pixel(pixel_coords, yuv);
 }

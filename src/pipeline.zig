@@ -7,10 +7,13 @@ const normal_shader_src align(@alignOf(u32)) = @embedFile("./shaders/spirv/octre
 const vr180_shader_src align(@alignOf(u32)) = @embedFile("./shaders/spirv/octree_traversal_vr180.spv").*;
 const vr360_shader_src align(@alignOf(u32)) = @embedFile("./shaders/spirv/octree_traversal_vr360.spv").*;
 
+const stars_shader_src align(@alignOf(u32)) = @embedFile("./shaders/spirv/stars360.spv").*;
+
 pub const Mode = enum {
     normal,
     vr180,
     vr360,
+    stars360,
 };
 
 pub const ComputePipeline = struct {
@@ -119,11 +122,13 @@ pub const ComputePipeline = struct {
                 .normal => normal_shader_src.len,
                 .vr180 => vr180_shader_src.len,
                 .vr360 => vr360_shader_src.len,
+                .stars360 => stars_shader_src.len,
             },
             .p_code = switch (mode) {
                 .normal => @ptrCast(&normal_shader_src),
                 .vr180 => @ptrCast(&vr180_shader_src),
                 .vr360 => @ptrCast(&vr360_shader_src),
+                .stars360 => @ptrCast(&stars_shader_src),
             },
         }, null);
         defer ctx.dev.destroyShaderModule(shader_module, null);

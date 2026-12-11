@@ -24,7 +24,9 @@ layout(std430, buffer_reference) readonly buffer OctreeChunk {
 
 layout(push_constant) uniform Constants {
   vec3 camera_pos;
+  float volume_opacity;
   vec3 camera_dir;
+  float volume_smoothing;
   vec3 camera_right;
   vec3 camera_up;
   vec4 root_pos; // pos + size
@@ -92,6 +94,41 @@ uvec2 get_node(uint64_t idx) {
   return curr_chunk.nodes[sub_idx];
 }
 
+// Sample the leaf containing a position in the root cube.
+float density_at(vec3 point) {
+  vec3 center = root_pos.xyz;
+  float width = root_pos.w;
+  if (any(greaterThan(abs(point - center), vec3(width * 0.5)))) return 0.0;
+  uint64_t index = 0;
+  while (true) {
+    uint octant = find_octant_containing(point, center);
+    uvec2 branch = get_node(index);
+    uint mask = branch.y;
+    if ((mask & (1u << octant)) == 0u) return 0.0;
+    index = uint64_t(branch.x) + uint64_t(bitCount(mask & ((1u << octant) - 1u)));
+    if ((mask & (1u << (octant + 8u))) != 0u)
+      return uintBitsToFloat(get_node(index).x);
+    width *= 0.5;
+    center += (step(center, point) - 0.5) * width;
+  }
+}
+
+// Reconstruct coarse cells on their local grid. Each neighbor lookup resolves
+// its own AMR level. Fine leaves retain their native density and sharp features.
+float interpolate_coarse_density(vec3 point, vec3 center, float width, float value) {
+  vec3 delta = (point - center) / width;
+  vec3 direction = sign(delta);
+  vec3 fraction = clamp(abs(delta), 0.0, 0.5);
+  float result = 0.0;
+  for (uint i = 0; i < 8; i++) {
+    vec3 side = vec3(i & 1u, (i >> 1) & 1u, (i >> 2) & 1u);
+    vec3 w = mix(1.0 - fraction, fraction, side);
+    float sample_value = i == 0 ? value : density_at(center + direction * side * width);
+    result += w.x * w.y * w.z * sample_value;
+  }
+  return result;
+}
+
 // ---- Color mapping and writing logic ----
 
 // RGB to YUV BT709 full range
@@ -127,8 +164,7 @@ vec3 map_color(vec2 accum) {
   return rgb_to_yuv(final_color.rgb);
 }
 
-void write_pixel(ivec2 pixel_coords, vec2 accum) {
-  vec3 yuv = map_color(accum);
+void write_pixel(ivec2 pixel_coords, vec3 yuv) {
 
   // Write the calculated color directly to the output storage image
   imageStore(Y_plane, pixel_coords, vec4(yuv.r, 0.0, 0.0, 0.0));
@@ -212,13 +248,15 @@ vec3 get_ray_dir_vr360(ivec2 pixel_coords, ivec2 img_size) {
 
 // ---- Main SVO traversal logic ----
 
-vec2 traverse_SVO(vec3 ray_dir) {
+vec3 traverse_SVO(vec3 ray_dir) {
   vec3 ray_inv_dir = vec3(1.0) / mix(ray_dir, vec3(1e-6), vec3(equal(ray_dir, vec3(0.0))));
   vec3 ray_origin = camera_pos;
 
   vec3 root_min = root_pos.xyz - vec3(root_pos.w * 0.5);
   vec3 root_max = root_pos.xyz + vec3(root_pos.w * 0.5);
 
+  vec3 radiance = vec3(0.0);
+  float transmission = 1.0;
   float accum_qw = 0.0;
   float accum_w = 0.0;
 
@@ -277,11 +315,27 @@ vec2 traverse_SVO(vec3 ray_dir) {
         // it might introduce visual artifacts, so we must be
         // wary of that.
 
-        float inv_dx = 1.0 / (node_size * node_size);
+        if (volume_opacity > 0.0) {
+          float density = uintBitsToFloat(leaf_raw.x);
+          if (volume_smoothing > 0.0 && node_size >= root_pos.w / 128.0 && dt > 0.0) {
+            vec3 midpoint = ray_origin + ray_dir * (t + dt * 0.5);
+            density = interpolate_coarse_density(midpoint, node_pos, node_size, density);
+          }
+          if (dt > 0.0 && density > 0.0) {
+            float level = clamp((log2(density) / log2(10.0) - min_val) / (max_val - min_val), 0.0, 1.0);
+            float optical_depth = volume_opacity * level * level * dt / root_pos.w;
+            float alpha = 1.0 - exp(-optical_depth);
+            vec3 emission = textureLod(colormap, vec2(level, 0.5), 0.0).rgb;
+            radiance += transmission * alpha * emission;
+            transmission *= 1.0 - alpha;
+          }
+        } else {
+          float inv_dx = 1.0 / (node_size * node_size);
 
-        accum_qw += uintBitsToFloat(leaf_raw.x) * uintBitsToFloat(leaf_raw.y) * inv_dx * dt;
-        accum_w += uintBitsToFloat(leaf_raw.y) * inv_dx * dt;
+          accum_qw += uintBitsToFloat(leaf_raw.x) * uintBitsToFloat(leaf_raw.y) * inv_dx * dt;
+          accum_w += uintBitsToFloat(leaf_raw.y) * inv_dx * dt;
 
+        }
         t = max(t_exit + (node_size * 0.01), old_t + 1e-5);
         break;
       }
@@ -290,5 +344,6 @@ vec2 traverse_SVO(vec3 ray_dir) {
     }
   }
 
-  return vec2(accum_qw, accum_w);
+  if (volume_opacity > 0.0) return rgb_to_yuv(radiance);
+  return map_color(vec2(accum_qw, accum_w));
 }

@@ -61,6 +61,18 @@ pub fn setupArgs(parser: *args.ArgumentParser) !void {
         .default = "60",
     });
 
+    try parser.addOption("volume-smoothing", .{
+        .help = "Interpolate coarse leaf densities in volume mode",
+        .choices = &.{ "off", "on" },
+        .default = "off",
+    });
+
+    try parser.addOption("volume-opacity", .{
+        .help = "Front-to-back volume opacity strength (0 uses the weighted projection)",
+        .value_type = .float,
+        .default = "0",
+    });
+
     try parser.addOption("min-val", .{
         .help = "Minimum value under which data is discarded",
         .value_type = .float,
@@ -115,7 +127,7 @@ pub fn setupArgs(parser: *args.ArgumentParser) !void {
 
     try parser.addOption("mode", .{
         .help = "Rendering mode",
-        .choices = &.{ "normal", "vr180", "vr360" },
+        .choices = &.{ "normal", "vr180", "vr360", "stars360" },
         .default = "normal",
         .value_type = .choice,
     });
@@ -137,6 +149,8 @@ pub fn getArgs(result: args.ParseResult) !struct {
     fov: f32,
     framerate: usize,
 
+    volume_smoothing: bool,
+    volume_opacity: f32,
     min_val: f32,
     max_val: f32,
 
@@ -152,7 +166,12 @@ pub fn getArgs(result: args.ParseResult) !struct {
 
     mode: Pipeline.Mode,
 } {
+    const opacity: f32 = @floatCast(result.getOrFloat("volume-opacity", 0));
+    if (!std.math.isFinite(opacity) or opacity < 0) return error.InvalidOpacity;
+    if (opacity > 0 and !(result.getOrFloat("max-val", 3) > result.getOrFloat("min-val", -3))) return error.InvalidColorRange;
     return .{
+        .volume_smoothing = std.mem.eql(u8, result.getOrString("volume-smoothing", "off"), "on"),
+        .volume_opacity = opacity,
         .data_file = result.getString("data-file").?,
         .path_file = result.getString("path-file").?,
         .cmap_file = result.getString("colormap-file").?,

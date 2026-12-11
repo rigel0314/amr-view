@@ -1,6 +1,8 @@
 import gc
 import argparse
 import struct
+import re
+from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 from numba import njit
@@ -209,6 +211,31 @@ def serialize_svo_numba(children, is_leaf, qty, weight, total_nodes):
 # ==============================================================================
 
 
+def load_dataset(path):
+    source = Path(path)
+    directory = source if source.is_dir() else source.parent
+    descriptor = directory / "hydro_file_descriptor.txt"
+    if descriptor.is_file():
+        lines = descriptor.read_text().splitlines()
+        if lines and re.fullmatch(r"\s*nvar\s*=\s*\d+\s*", lines[0]):
+            # yt guesses an extra radiation-pressure column for legacy RT files.
+            # Use the recorded column order and preserve unlabelled passive scalars.
+            aliases = {"density": "Density", "velocity_x": "x-velocity",
+                       "velocity_y": "y-velocity", "velocity_z": "z-velocity",
+                       "thermal_pressure": "Pressure"}
+            entries = re.findall(r"(?m)^\s*variable #\s*(\d+):\s*(\w+)\s*$",
+                                 "\n".join(lines[1:]))
+            names = [name for _, name in entries]
+            if set(aliases).issubset(names) and all(
+                name in aliases or name.startswith("passive_scalar_") for name in names
+            ):
+                count = int(lines[0].split("=")[1])
+                if [int(i) for i, _ in entries] != list(range(1, count + 1)):
+                    raise ValueError(f"Incomplete hydro column list in {descriptor}")
+                return yt.load(path, fields=[aliases.get(name, name) for name in names])
+    return yt.load(path)
+
+
 def extract_octant_worker(
     octant_idx,
     path,
@@ -234,7 +261,7 @@ def extract_octant_worker(
         rz + child_size if (octant_idx & 4) else rz,
     ]
 
-    local_ds = yt.load(path)
+    local_ds = load_dataset(path)
     box = local_ds.box(child_left_edge, child_right_edge)
 
     x_list, y_list, z_list, dx_list, qty_list, w_list = [], [], [], [], [], []
@@ -314,7 +341,7 @@ if __name__ == "__main__":
     print("==================================================")
     yt.utilities.logger.set_log_level("error")
 
-    ds = yt.load(args.path)
+    ds = load_dataset(args.path)
     name = ds.filename
     max_level = ds.index.max_level
 

@@ -22,6 +22,24 @@ const Device = vk.DeviceProxy;
 
 var global_vkGetInstanceProcAddr: vk.PfnGetInstanceProcAddr = undefined;
 
+fn openVulkanLibrary() DynLib.Error!DynLib {
+    const paths: []const []const u8 = switch (builtin.os.tag) {
+        .windows => &.{"vulkan-1.dll"},
+        .macos => &.{ "/opt/homebrew/lib/libMoltenVK.dylib", "/usr/local/lib/libMoltenVK.dylib" },
+        else => &.{"libvulkan.so.1"}, // Linux/BSD
+    };
+
+    var last_error: DynLib.Error = error.FileNotFound;
+    for (paths) |path| {
+        return DynLib.open(path) catch |err| {
+            last_error = err;
+            continue;
+        };
+    }
+    std.log.err("Failed to load a Vulkan library from {any}: {}", .{ paths, last_error });
+    return last_error;
+}
+
 fn vulkan_loader(instance: ?vk.Instance, proc_name: [*:0]const u8) callconv(.c) vk.PfnVoidFunction {
     return global_vkGetInstanceProcAddr(instance, proc_name);
 }
@@ -50,16 +68,7 @@ pub const Context = struct {
         var self: Context = undefined;
         self.allocator = allocator;
 
-        const lib_name = switch (builtin.os.tag) {
-            .windows => "vulkan-1.dll",
-            .macos => "/usr/local/lib/libMoltenVK.dylib", // Should work for now...
-            else => "libvulkan.so.1", // Linux/BSD
-        };
-
-        var vk_lib = DynLib.open(lib_name) catch |err| {
-            std.log.err("Failed to load Vulkan library '{s}': {}", .{ lib_name, err });
-            return err;
-        };
+        var vk_lib = try openVulkanLibrary();
         errdefer vk_lib.close();
 
         global_vkGetInstanceProcAddr = vk_lib.lookup(
